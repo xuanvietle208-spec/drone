@@ -156,6 +156,13 @@ CaliStatus IMU::calibrate(uint16_t samples, float max_tilt_deg, float max_gyro_d
   return CALI_OK;
 }
 
+void IMU::enableDataReadyInterrupt() {
+    imu_write_reg(REG_INT_ENABLE, 0x00);
+    imu_write_reg(REG_INT_PIN_CFG, 0x10);
+    imu_read_reg(REG_INT_STATUS);
+    imu_write_reg(REG_INT_ENABLE, 0x01);
+}
+
 /*  Lower level functions for reading and writing to the IMU registers  */
 
 // Implementation of IMU::imu_write_reg

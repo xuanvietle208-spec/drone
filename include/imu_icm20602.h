@@ -5,7 +5,7 @@
 
 //SPI settings for IMU
 #define IMU_SPI_INIT_HZ     1000000
-#define IMU_SPI_DATA_HZ     8000000
+#define IMU_SPI_DATA_HZ     10000000
 #define IMU_SPI_CS          5
 #define IMU_SPI_LED         14
 
@@ -41,6 +41,11 @@
 #define REG_GYRO_YOUT_L     0x46
 #define REG_GYRO_ZOUT_H     0x47
 #define REG_GYRO_ZOUT_L     0x48
+
+//IMU interupt registers
+#define REG_INT_PIN_CFG  0x37
+#define REG_INT_ENABLE   0x38
+#define REG_INT_STATUS   0x3A
 
 //IMU who_am_i expected value
 #define WHO_AM_I_VALUE      0x2E
@@ -121,30 +126,51 @@ public:
     IMU_Bias_t    bias;
     IMU_Config_t  config;
 
+    /// @brief Constructs an IMU object without initializing the sensor or SPI bus.
+    /// @note Takes no arguments and returns no value. Call begin() before
+    ///       reading data and calibrate() before using the calibration bias.
     IMU();
 
-    /// @brief Initializes the IMU hardware interface, verifies device identity, and applies configuration parameters.
-    /// @param cs_pin The GPIO pin used for SPI Chip Select (CS).
-    /// @param cfg Configuration structure containing sample rate divisor, DLPF modes, and full-scale ranges.
-    /// @return `true` if WHO_AM_I matches and configuration succeeded; `false` if connection failed.
+    /// @brief Initializes SPI, resets the sensor, checks its identity, and writes its configuration.
+    /// @param cs_pin ESP32 GPIO connected to the sensor's active-low SPI chip-select pin.
+    /// @param cfg Sample-rate divider, gyro/accel full-scale ranges, and DLPF settings.
+    ///            Uses IMU_Config_t defaults when omitted.
+    /// @return true if WHO_AM_I matches WHO_AM_I_VALUE and configuration writes
+    ///         have been issued; false if the identity check fails.
+    /// @note Updates config and the conversion scale factors. Register writes
+    ///       are not verified by readback, and data-ready interrupts are not enabled.
     bool begin(uint8_t cs_pin, const IMU_Config_t &cfg = IMU_Config_t());
 
-    /// @brief Reads raw sensor registers via burst SPI read and converts them into physical units (g, dps, °C).
-    /// @note Fetches 14 consecutive bytes starting from `REG_ACCEL_XOUT_H`:
-    ///       - Accel X, Y, Z (6 bytes)
-    ///       - Temperature (2 bytes)
-    ///       - Gyro X, Y, Z (6 bytes)
-    ///       Populates both `raw_data` (uncalibrated 16-bit integers) and `data` (scaled engineering units).
+    /// @brief Reads one 14-byte accel/temperature/gyro register snapshot and scales it.
+    /// @return None. Updates raw_data and data in place.
+    /// @pre begin() must have completed successfully.
+    /// @note Takes no arguments. Acceleration is expressed in g, angular rate
+    ///       in degrees per second, and temperature in degrees Celsius.
+    ///       Calibration bias is not subtracted. Gyro X/Y/Z values are sensor-axis
+    ///       rates, not general Euler roll/pitch/yaw derivatives.
+    /// @note Does not wait for data-ready or report SPI transfer errors; repeated
+    ///       calls may read the same sample if no new sensor data is available.
     void update();
 
-    /// @brief Calibrates accelerometer and gyroscope zero-rate / zero-g offsets while checking for motion and tilt.
-    /// @param samples Number of sensor read iterations to average over (each sampled with a 2 ms delay).
-    /// @param max_tilt_deg Maximum permissible tilt angle (in degrees) from the horizontal plane along the X/Y axes.
-    /// @param max_gyro_delta_dps Maximum allowed peak-to-peak variance (max - min) in degrees per second on any gyro axis during sampling.
-    /// @return CaliStatus Calibration outcome:
-    ///         - `CALI_OK`: Calibration successful, offsets stored in `bias`.
-    ///         - `CALI_ERR_MOVING`: Motion detected (gyro peak-to-peak variation exceeded `max_gyro_delta_dps`, or   resultant gravity magnitude deviated from ~1g).
-    ///         - `CALI_ERR_NOT_FLAT`: Sensor exceeds the horizontal tilt angle threshold defined by `max_tilt_deg`.
+    /// @brief Estimates gyro zero-rate and accelerometer offsets from a stationary, level pose.
+    /// @param samples Number of readings to average, with a 2 ms delay after each
+    ///                reading. Must be greater than zero; defaults to 500.
+    /// @param max_tilt_deg Maximum permitted angle, in degrees, between the mean
+    ///                     acceleration vector and the positive Z axis. Defaults to 2.
+    /// @param max_gyro_delta_dps Maximum permitted gyro peak-to-peak range
+    ///                           (maximum minus minimum), in degrees per second,
+    ///                           on any axis. Defaults to 2.
+    /// @return Calibration status indicating whether bias was updated.
+    /// @retval CALI_OK Checks passed and the computed offsets were stored in bias.
+    /// @retval CALI_ERR_MOVING A gyro peak-to-peak range exceeds its limit, or the
+    ///                        mean acceleration magnitude is outside 0.85 to 1.15 g.
+    /// @retval CALI_ERR_NOT_FLAT Mean acceleration has a nonpositive Z component,
+    ///                          or its tilt exceeds max_tilt_deg.
+    /// @pre begin() must have completed successfully. Keep the sensor stationary
+    ///      and level, with the positive Z axis measuring approximately +1 g.
+    /// @note Blocking operation. A failed calibration preserves the existing bias.
+    ///       Successful accel correction targets (0, 0, +1 g), retaining gravity.
+    ///       A single pose cannot separate mounting tilt from accelerometer bias.
     CaliStatus calibrate(uint16_t samples = 500, float max_tilt_deg = 2.0f, float max_gyro_delta_dps = 2.0f);
 
 private:
@@ -153,21 +179,38 @@ private:
     float accel_lsb_per_g  = 2048.0f;
 
     // Helper functions (Low level functions)
-    /// @brief Writes a value to a specified register
-    /// @param reg The register address
-    /// @param value The value to write
+    /// @brief Writes one sensor register using the initialization SPI settings.
+    /// @param reg Register address; bit 7 is cleared to select a write operation.
+    /// @param value Unsigned 8-bit value to write.
+    /// @return None. The write is not verified by readback.
+    /// @pre The SPI bus and chip-select GPIO must already be initialized.
     void imu_write_reg(uint8_t reg, uint8_t value);
 
-    /// @brief Reads a value from a specified register
-    /// @param reg The register address
-    /// @return The value read from the register
+    /// @brief Reads one sensor register using the initialization SPI settings.
+    /// @param reg Register address; bit 7 is set to select a read operation.
+    /// @return The unsigned 8-bit value received from the register.
+    /// @pre The SPI bus and chip-select GPIO must already be initialized.
+    /// @note The returned value does not include a separate transfer-error status.
     uint8_t imu_read_reg(uint8_t reg);
 
-    /// @brief Reads multiple consecutive bytes from an IMU register over SPI in burst mode.
-    /// @param reg The starting register address (bit 7 will be automatically set to indicate a read operation).
-    /// @param buffer Pointer to the destination array where the received bytes will be stored.
-    /// @param len Number of consecutive bytes to read into the buffer.
+    /// @brief Reads consecutive sensor registers in one transaction at the data SPI clock.
+    /// @param reg Starting register address; bit 7 is set for the read operation.
+    /// @param[out] buffer Destination buffer with room for at least len bytes.
+    /// @param len Number of consecutive bytes to receive.
+    /// @return None. Received bytes are written into buffer.
+    /// @pre The SPI bus and chip-select GPIO must already be initialized, and
+    ///      buffer must be valid whenever len is greater than zero.
     void burst_read(uint8_t reg, uint8_t *buffer, uint8_t len);
+
+    /// @brief Enables the sensor's optional data-ready interrupt output.
+    /// @return None.
+    /// @pre begin() must have completed successfully.
+    /// @note Takes no arguments. Configures an active-high, push-pull pulse and
+    ///       clears interrupt status on any register read. Existing status is
+    ///       cleared, and interrupt-enable settings are replaced with data-ready only.
+    /// @note Configures the sensor only; it does not attach an ESP32 GPIO ISR.
+    ///       This private helper is not called automatically by begin().
+    void enableDataReadyInterrupt();
 };
 
 #endif // IMU_ICM20602_H
