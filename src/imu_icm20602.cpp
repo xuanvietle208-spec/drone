@@ -1,0 +1,195 @@
+#include <Arduino.h>
+#include <SPI.h>
+#include <stdlib.h>
+#include "imu_icm20602.h"
+#include <math.h>
+
+SPISettings imu_spi_init_settings(IMU_SPI_INIT_HZ, MSBFIRST, SPI_MODE0);
+SPISettings imu_spi_data_settings(IMU_SPI_DATA_HZ, MSBFIRST, SPI_MODE0);
+
+IMU::IMU() {}
+
+// Implementation of IMU::begin
+bool IMU::begin(uint8_t cs_pin, const IMU_Config_t &cfg) {
+  this->config  = cfg;
+  this->_cs_pin = cs_pin;
+
+  pinMode(_cs_pin, OUTPUT);
+  digitalWrite(_cs_pin, HIGH);
+
+  SPI.begin();
+
+  imu_write_reg(REG_PWR_MGMT_1, 0x80);
+  delay(100);
+
+  imu_write_reg(REG_PWR_MGMT_1, 0x01); // Turn off sleep mode & set clock source
+  delay(10); 
+
+  imu_write_reg(REG_I2C_IF, 0x40);  // Turn off I2C interface
+
+  uint8_t id = imu_read_reg(REG_WHO_AM_I);
+  if(id != WHO_AM_I_VALUE) {
+    return false; // IMU Connection failed
+  }
+
+  imu_write_reg(REG_SMPLRT_DIV, config.smplrt_div);         // Configure sample rate
+  imu_write_reg(REG_GYRO_CONFIG, config.gyro_fs << 3);      // Set gyroscope full scale range to ±2000°/s
+  imu_write_reg(REG_ACCEL_CONFIG, config.accel_fs << 3);    // Set accelerometer full scale range to ±16g
+  imu_write_reg(REG_CONFIG, config.gyro_dlpf);              // Set DLPF configuration for gyroscope
+  imu_write_reg(REG_ACCEL_CONFIG2, config.accel_dlpf);      // Set DLPF configuration for accelerometer
+
+  switch (config.gyro_fs) {
+    case GYRO_FS_250DPS:  gyro_lsb_per_dps = 131.0f; break;
+    case GYRO_FS_500DPS:  gyro_lsb_per_dps = 65.5f;  break;
+    case GYRO_FS_1000DPS: gyro_lsb_per_dps = 32.8f;  break;
+    case GYRO_FS_2000DPS: gyro_lsb_per_dps = 16.4f;  break;
+  }
+
+  switch (config.accel_fs) {
+    case ACCEL_FS_2G:  accel_lsb_per_g = 16384.0f; break;
+    case ACCEL_FS_4G:  accel_lsb_per_g = 8192.0f;  break;
+    case ACCEL_FS_8G:  accel_lsb_per_g = 4096.0f;  break;
+    case ACCEL_FS_16G: accel_lsb_per_g = 2048.0f;  break;
+  }
+
+  Serial.println("IMU initialization complete.");
+
+  return true;
+}
+
+
+// Implementation of IMU::update
+void IMU::update() {
+  uint8_t buffer[14];
+  burst_read(REG_ACCEL_XOUT_H, buffer, 14);
+  raw_data.accel_x = (int16_t)((buffer[0] << 8) | buffer[1]); 
+  raw_data.accel_y = (int16_t)((buffer[2] << 8) | buffer[3]); 
+  raw_data.accel_z = (int16_t)((buffer[4] << 8) | buffer[5]);
+  
+  raw_data.temp = (int16_t)((buffer[6] << 8) | buffer[7]);
+
+  raw_data.gyro_x = (int16_t)((buffer[8] << 8) | buffer[9]);
+  raw_data.gyro_y = (int16_t)((buffer[10] << 8) | buffer[11]);
+  raw_data.gyro_z = (int16_t)((buffer[12] << 8) | buffer[13]);
+  
+  data.accel_x_g = ((float)raw_data.accel_x / accel_lsb_per_g);
+  data.accel_y_g = ((float)raw_data.accel_y / accel_lsb_per_g);
+  data.accel_z_g = ((float)raw_data.accel_z / accel_lsb_per_g);
+
+  data.gyro_roll_dps  = ((float)raw_data.gyro_x / gyro_lsb_per_dps);
+  data.gyro_pitch_dps = ((float)raw_data.gyro_y / gyro_lsb_per_dps);
+  data.gyro_yaw_dps   = ((float)raw_data.gyro_z / gyro_lsb_per_dps);
+
+  data.temp_c = ((float)raw_data.temp / 326.8f) + 25.0f;
+}
+
+// Implementation of IMU::caliberate
+CaliStatus IMU::calibrate(uint16_t samples, float max_tilt_deg, float max_gyro_delta_dps) {
+  float sum_gx = 0.0f, sum_gy = 0.0f, sum_gz = 0.0f;
+  float sum_ax = 0.0f, sum_ay = 0.0f, sum_az = 0.0f;
+  
+  float min_gx = 9999.0f, max_gx = -9999.0f;
+  float min_gy = 9999.0f, max_gy = -9999.0f;
+  float min_gz = 9999.0f, max_gz = -9999.0f;
+
+  for (uint16_t i = 0; i < samples; i++) {
+      update();
+
+      float gx = data.gyro_roll_dps;
+      float gy = data.gyro_pitch_dps;
+      float gz = data.gyro_yaw_dps;
+
+      // Lưu min/max để kiểm tra rung lắc
+      if (gx < min_gx) min_gx = gx;
+      if (gx > max_gx) max_gx = gx;
+      if (gy < min_gy) min_gy = gy;
+      if (gy > max_gy) max_gy = gy;
+      if (gz < min_gz) min_gz = gz;
+      if (gz > max_gz) max_gz = gz;
+
+      sum_gx += gx;
+      sum_gy += gy;
+      sum_gz += gz;
+
+      sum_ax += data.accel_x_g;
+      sum_ay += data.accel_y_g;
+      sum_az += data.accel_z_g;
+
+      delay(2);
+  }
+
+  float avg_ax = sum_ax / (float)samples;
+  float avg_ay = sum_ay / (float)samples;
+  float avg_az = sum_az / (float)samples;
+
+  float avg_gx = sum_gx / (float)samples;
+  float avg_gy = sum_gy / (float)samples;
+  float avg_gz = sum_gz / (float)samples;
+
+  // 1. Checking stillness
+  if ((max_gx - min_gx) > max_gyro_delta_dps ||
+      (max_gy - min_gy) > max_gyro_delta_dps ||
+      (max_gz - min_gz) > max_gyro_delta_dps) {
+      return CALI_ERR_MOVING;
+  }
+
+  // 2. Checking the resultant acceleration vector (Must be approximately 1g when standing still)
+  float total_accel_mag = sqrtf(avg_ax * avg_ax + avg_ay * avg_ay + avg_az * avg_az);
+  if (total_accel_mag < 0.85f || total_accel_mag > 1.15f) {
+      return CALI_ERR_MOVING;
+  }
+
+  // 3. Calibration pose: level, with the Z axis measuring +1g.
+  const float tilt_deg = atan2f(sqrtf(avg_ax * avg_ax + avg_ay * avg_ay), avg_az)* (180.0f / 3.14159265f);
+
+  if (avg_az <= 0.0f || tilt_deg > max_tilt_deg) {
+    return CALI_ERR_NOT_FLAT;
+  }
+
+  bias.gyro_bias_roll_dps = avg_gx;
+  bias.gyro_bias_pitch_dps = avg_gy;
+  bias.gyro_bias_yaw_dps = avg_gz;
+
+  bias.accel_bias_x_g = avg_ax;
+  bias.accel_bias_y_g = avg_ay;
+  bias.accel_bias_z_g = avg_az - 1.0f;
+  return CALI_OK;
+}
+
+/*  Lower level functions for reading and writing to the IMU registers  */
+
+// Implementation of IMU::imu_write_reg
+void IMU::imu_write_reg(uint8_t reg, uint8_t value) {
+  SPI.beginTransaction(imu_spi_init_settings);
+  digitalWrite(_cs_pin, LOW);
+  SPI.transfer(reg & 0x7F); //clear bit 7 to write
+  SPI.transfer(value);
+  digitalWrite(_cs_pin, HIGH);
+  SPI.endTransaction();
+}
+
+// Implementation of IMU::imu_read_reg
+uint8_t IMU::imu_read_reg(uint8_t reg) {
+  SPI.beginTransaction(imu_spi_init_settings);
+  digitalWrite(_cs_pin, LOW);
+  SPI.transfer(reg | 0x80); ///set bit 7 to read
+  uint8_t byteRead = SPI.transfer(0x00);
+  digitalWrite(_cs_pin, HIGH);
+  SPI.endTransaction();
+  return byteRead;
+}
+
+// Implementation of IMU::burst_read
+void IMU::burst_read(uint8_t reg, uint8_t *buffer, uint8_t len){
+  SPI.beginTransaction(imu_spi_data_settings);
+  digitalWrite(_cs_pin, LOW);
+  
+  SPI.transfer(reg | 0x80); // Set bit 7 to read
+
+  for(int i = 0; i < len; i++) {
+    buffer[i] = SPI.transfer(0x00);
+  }
+
+  digitalWrite(_cs_pin, HIGH);
+  SPI.endTransaction();
+}
