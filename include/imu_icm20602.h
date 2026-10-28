@@ -119,14 +119,18 @@ typedef struct {
 
 } ICM20602_Bias_t;
 
+/// @brief SPI driver for ICM20602 with bias-corrected sample access.
+/// @note Protect concurrent calls to update(), calibrate(), and getRealData() across tasks.
 class ICM20602 {
 public:
-    ICM20602_RawData_t raw_data;
-    ICM20602_Data_t    data;
-    ICM20602_Bias_t    bias;
-    ICM20602_Config_t  config;
-
     ICM20602();
+
+    /// @brief Returns a copy of the latest scaled sample with accel/gyro bias subtracted.
+    /// @return Acceleration in g, angular rate in degrees/s, and unchanged temperature in C.
+    /// @pre begin() and at least one update() must have completed.
+    /// @note Does not access SPI or change the cached sample. Before successful calibration,
+    ///       bias is zero. Accelerometer correction retains gravity.
+    ICM20602_Data_t getRealData() const;
 
     /// @brief Initializes SPI, resets the sensor, checks its identity, and writes its configuration.
     /// @param cs_pin ESP32 GPIO connected to the sensor's active-low SPI chip-select pin.
@@ -134,12 +138,12 @@ public:
     ///            Uses ICM20602_Config_t defaults when omitted.
     /// @return true if WHO_AM_I matches WHO_AM_I_VALUE and configuration writes
     ///         have been issued; false if the identity check fails.
-    /// @note Updates config and the conversion scale factors. Register writes
+    /// @note Updates the stored configuration and conversion scale factors. Register writes
     ///       are not verified by readback, and data-ready interrupts are not enabled.
     bool begin(uint8_t cs_pin, const ICM20602_Config_t &cfg = ICM20602_Config_t());
 
     /// @brief Reads one 14-byte accel/temperature/gyro register snapshot and scales it.
-    /// @return None. Updates raw_data and data in place.
+    /// @return None. Updates the internal raw and scaled samples used by getRealData().
     /// @pre begin() must have completed successfully.
     /// @note Takes no arguments. Acceleration is expressed in g, angular rate
     ///       in degrees per second, and temperature in degrees Celsius.
@@ -158,7 +162,7 @@ public:
     ///                           (maximum minus minimum), in degrees per second,
     ///                           on any axis. Defaults to 2.
     /// @return Calibration status indicating whether bias was updated.
-    /// @retval CALI_OK Checks passed and the computed offsets were stored in bias.
+    /// @retval CALI_OK Checks passed; getRealData() will apply the computed offsets.
     /// @retval CALI_ERR_MOVING A gyro peak-to-peak range exceeds its limit, or the
     ///                        mean acceleration magnitude is outside 0.85 to 1.15 g.
     /// @retval CALI_ERR_NOT_FLAT Mean acceleration has a nonpositive Z component,
@@ -171,7 +175,12 @@ public:
     CaliStatus calibrate(uint16_t samples = 500, float max_tilt_deg = 2.0f, float max_gyro_delta_dps = 2.0f);
 
 private:
-    uint8_t _cs_pin;
+    ICM20602_RawData_t _raw_data{};
+    ICM20602_Data_t _data{};
+    ICM20602_Bias_t _bias{};
+    ICM20602_Config_t _config{};
+
+    uint8_t _cs_pin = 0;
     float gyro_lsb_per_dps = 16.4f;
     float accel_lsb_per_g  = 2048.0f;
 

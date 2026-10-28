@@ -11,7 +11,7 @@ ICM20602::ICM20602() {}
 
 // Implementation of ICM20602::begin
 bool ICM20602::begin(uint8_t cs_pin, const ICM20602_Config_t &cfg) {
-  this->config  = cfg;
+  this->_config  = cfg;
   this->_cs_pin = cs_pin;
 
   pinMode(_cs_pin, OUTPUT);
@@ -32,20 +32,20 @@ bool ICM20602::begin(uint8_t cs_pin, const ICM20602_Config_t &cfg) {
     return false; // ICM20602 Connection failed
   }
 
-  icm20602_write_reg(REG_SMPLRT_DIV, config.smplrt_div);         // Configure sample rate
-  icm20602_write_reg(REG_GYRO_CONFIG, config.gyro_fs << 3);      // Set gyroscope full scale range to ±2000°/s
-  icm20602_write_reg(REG_ACCEL_CONFIG, config.accel_fs << 3);    // Set accelerometer full scale range to ±16g
-  icm20602_write_reg(REG_CONFIG, config.gyro_dlpf);              // Set DLPF configuration for gyroscope
-  icm20602_write_reg(REG_ACCEL_CONFIG2, config.accel_dlpf);      // Set DLPF configuration for accelerometer
+  icm20602_write_reg(REG_SMPLRT_DIV, _config.smplrt_div);         // Configure sample rate
+  icm20602_write_reg(REG_GYRO_CONFIG, _config.gyro_fs << 3);      // Set gyroscope full scale range to ±2000°/s
+  icm20602_write_reg(REG_ACCEL_CONFIG, _config.accel_fs << 3);    // Set accelerometer full scale range to ±16g
+  icm20602_write_reg(REG_CONFIG, _config.gyro_dlpf);              // Set DLPF configuration for gyroscope
+  icm20602_write_reg(REG_ACCEL_CONFIG2, _config.accel_dlpf);      // Set DLPF configuration for accelerometer
 
-  switch (config.gyro_fs) {
+  switch (_config.gyro_fs) {
     case GYRO_FS_250DPS:  gyro_lsb_per_dps = 131.0f; break;
     case GYRO_FS_500DPS:  gyro_lsb_per_dps = 65.5f;  break;
     case GYRO_FS_1000DPS: gyro_lsb_per_dps = 32.8f;  break;
     case GYRO_FS_2000DPS: gyro_lsb_per_dps = 16.4f;  break;
   }
 
-  switch (config.accel_fs) {
+  switch (_config.accel_fs) {
     case ACCEL_FS_2G:  accel_lsb_per_g = 16384.0f; break;
     case ACCEL_FS_4G:  accel_lsb_per_g = 8192.0f;  break;
     case ACCEL_FS_8G:  accel_lsb_per_g = 4096.0f;  break;
@@ -62,25 +62,36 @@ bool ICM20602::begin(uint8_t cs_pin, const ICM20602_Config_t &cfg) {
 void ICM20602::update() {
   uint8_t buffer[14];
   burst_read(REG_ACCEL_XOUT_H, buffer, 14);
-  raw_data.accel_x = (int16_t)((buffer[0] << 8) | buffer[1]); 
-  raw_data.accel_y = (int16_t)((buffer[2] << 8) | buffer[3]); 
-  raw_data.accel_z = (int16_t)((buffer[4] << 8) | buffer[5]);
+  _raw_data.accel_x = (int16_t)((buffer[0] << 8) | buffer[1]);
+  _raw_data.accel_y = (int16_t)((buffer[2] << 8) | buffer[3]);
+  _raw_data.accel_z = (int16_t)((buffer[4] << 8) | buffer[5]);
   
-  raw_data.temp = (int16_t)((buffer[6] << 8) | buffer[7]);
+  _raw_data.temp = (int16_t)((buffer[6] << 8) | buffer[7]);
 
-  raw_data.gyro_x = (int16_t)((buffer[8] << 8) | buffer[9]);
-  raw_data.gyro_y = (int16_t)((buffer[10] << 8) | buffer[11]);
-  raw_data.gyro_z = (int16_t)((buffer[12] << 8) | buffer[13]);
+  _raw_data.gyro_x = (int16_t)((buffer[8] << 8) | buffer[9]);
+  _raw_data.gyro_y = (int16_t)((buffer[10] << 8) | buffer[11]);
+  _raw_data.gyro_z = (int16_t)((buffer[12] << 8) | buffer[13]);
   
-  data.accel_x_g = ((float)raw_data.accel_x / accel_lsb_per_g);
-  data.accel_y_g = ((float)raw_data.accel_y / accel_lsb_per_g);
-  data.accel_z_g = ((float)raw_data.accel_z / accel_lsb_per_g);
+  _data.accel_x_g = ((float)_raw_data.accel_x / accel_lsb_per_g);
+  _data.accel_y_g = ((float)_raw_data.accel_y / accel_lsb_per_g);
+  _data.accel_z_g = ((float)_raw_data.accel_z / accel_lsb_per_g);
 
-  data.gyro_roll_dps  = ((float)raw_data.gyro_x / gyro_lsb_per_dps);
-  data.gyro_pitch_dps = ((float)raw_data.gyro_y / gyro_lsb_per_dps);
-  data.gyro_yaw_dps   = ((float)raw_data.gyro_z / gyro_lsb_per_dps);
+  _data.gyro_roll_dps  = ((float)_raw_data.gyro_x / gyro_lsb_per_dps);
+  _data.gyro_pitch_dps = ((float)_raw_data.gyro_y / gyro_lsb_per_dps);
+  _data.gyro_yaw_dps   = ((float)_raw_data.gyro_z / gyro_lsb_per_dps);
 
-  data.temp_c = ((float)raw_data.temp / 326.8f) + 25.0f;
+  _data.temp_c = ((float)_raw_data.temp / 326.8f) + 25.0f;
+}
+
+ICM20602_Data_t ICM20602::getRealData() const {
+  ICM20602_Data_t result = _data;
+  result.accel_x_g -= _bias.accel_bias_x_g;
+  result.accel_y_g -= _bias.accel_bias_y_g;
+  result.accel_z_g -= _bias.accel_bias_z_g;
+  result.gyro_roll_dps -= _bias.gyro_bias_roll_dps;
+  result.gyro_pitch_dps -= _bias.gyro_bias_pitch_dps;
+  result.gyro_yaw_dps -= _bias.gyro_bias_yaw_dps;
+  return result;
 }
 
 // Implementation of ICM20602::caliberate
@@ -95,9 +106,9 @@ CaliStatus ICM20602::calibrate(uint16_t samples, float max_tilt_deg, float max_g
   for (uint16_t i = 0; i < samples; i++) {
       update();
 
-      float gx = data.gyro_roll_dps;
-      float gy = data.gyro_pitch_dps;
-      float gz = data.gyro_yaw_dps;
+      float gx = _data.gyro_roll_dps;
+      float gy = _data.gyro_pitch_dps;
+      float gz = _data.gyro_yaw_dps;
 
       // Lưu min/max để kiểm tra rung lắc
       if (gx < min_gx) min_gx = gx;
@@ -111,9 +122,9 @@ CaliStatus ICM20602::calibrate(uint16_t samples, float max_tilt_deg, float max_g
       sum_gy += gy;
       sum_gz += gz;
 
-      sum_ax += data.accel_x_g;
-      sum_ay += data.accel_y_g;
-      sum_az += data.accel_z_g;
+      sum_ax += _data.accel_x_g;
+      sum_ay += _data.accel_y_g;
+      sum_az += _data.accel_z_g;
 
       delay(2);
   }
@@ -146,13 +157,13 @@ CaliStatus ICM20602::calibrate(uint16_t samples, float max_tilt_deg, float max_g
     return CALI_ERR_NOT_FLAT;
   }
 
-  bias.gyro_bias_roll_dps = avg_gx;
-  bias.gyro_bias_pitch_dps = avg_gy;
-  bias.gyro_bias_yaw_dps = avg_gz;
+  _bias.gyro_bias_roll_dps = avg_gx;
+  _bias.gyro_bias_pitch_dps = avg_gy;
+  _bias.gyro_bias_yaw_dps = avg_gz;
 
-  bias.accel_bias_x_g = avg_ax;
-  bias.accel_bias_y_g = avg_ay;
-  bias.accel_bias_z_g = avg_az - 1.0f;
+  _bias.accel_bias_x_g = avg_ax;
+  _bias.accel_bias_y_g = avg_ay;
+  _bias.accel_bias_z_g = avg_az - 1.0f;
   return CALI_OK;
 }
 
