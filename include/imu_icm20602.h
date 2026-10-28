@@ -1,32 +1,32 @@
 #include <stdint.h>
 
-#ifndef IMU_ICM20602_H
-#define IMU_ICM20602_H
+#ifndef ICM20602_H
+#define ICM20602_H
 
-//SPI settings for IMU
-#define IMU_SPI_INIT_HZ     1000000
-#define IMU_SPI_DATA_HZ     10000000
-#define IMU_SPI_CS          5
-#define IMU_SPI_LED         14
+//SPI settings for ICM20602
+#define ICM20602_SPI_INIT_HZ     1000000
+#define ICM20602_SPI_DATA_HZ     10000000
+#define ICM20602_SPI_CS          5
+#define ICM20602_SPI_LED         14
 
-//IMU who_am_i register
+//ICM20602 who_am_i register
 #define REG_WHO_AM_I        0x75
 
-//IMU power management register
+//ICM20602 power management register
 #define REG_PWR_MGMT_1      0x6B
 #define REG_PWR_MGMT_2      0x6C
 
-//IMU I2C interface register
+//ICM20602 I2C interface register
 #define REG_I2C_IF          0x70
 
-//IMU configuration registers
+//ICM20602 configuration registers
 #define REG_CONFIG          0x1A
 #define REG_GYRO_CONFIG     0x1B
 #define REG_ACCEL_CONFIG    0x1C
 #define REG_ACCEL_CONFIG2   0x1D
 #define REG_SMPLRT_DIV      0x19
 
-//IMU acceleration data registers
+//ICM20602 acceleration data registers
 #define REG_ACCEL_XOUT_H    0x3B
 #define REG_ACCEL_XOUT_L    0x3C
 #define REG_ACCEL_YOUT_H    0x3D
@@ -34,7 +34,7 @@
 #define REG_ACCEL_ZOUT_H    0x3F
 #define REG_ACCEL_ZOUT_L    0x40
 
-//IMU gyroscope data registers
+//ICM20602 gyroscope data registers
 #define REG_GYRO_XOUT_H     0x43
 #define REG_GYRO_XOUT_L     0x44
 #define REG_GYRO_YOUT_H     0x45
@@ -42,12 +42,12 @@
 #define REG_GYRO_ZOUT_H     0x47
 #define REG_GYRO_ZOUT_L     0x48
 
-//IMU interupt registers
+//ICM20602 interupt registers
 #define REG_INT_PIN_CFG  0x37
 #define REG_INT_ENABLE   0x38
 #define REG_INT_STATUS   0x3A
 
-//IMU who_am_i expected value
+//ICM20602 who_am_i expected value
 #define WHO_AM_I_VALUE      0x2E
 
 typedef enum {
@@ -76,9 +76,9 @@ typedef struct {
     uint8_t smplrt_div  = 0;                // ODR = 1000 Hz
     uint8_t gyro_dlpf   = 1;                // Gyro DLPF = 176
     uint8_t accel_dlpf  = 3;                // Accel DLPF = 44.8
-} IMU_Config_t;
+} ICM20602_Config_t;
 
-// Data structure to hold the raw data from the IMU
+// Data structure to hold the raw data from the ICM20602
 typedef struct {
     int16_t accel_x;
     int16_t accel_y;
@@ -90,10 +90,10 @@ typedef struct {
     int16_t gyro_y;
     int16_t gyro_z;
 
-} IMU_RawData_t;
+} ICM20602_RawData_t;
 
 
-// Data structure to hold the real data from the IMU
+// Data structure to hold the real data from the ICM20602
 typedef struct {
     float accel_x_g;
     float accel_y_g;
@@ -105,9 +105,9 @@ typedef struct {
 
     float temp_c;
 
-} IMU_Data_t;
+} ICM20602_Data_t;
 
-// Data structure to hold IMU bias values
+// Data structure to hold ICM20602 bias values
 typedef struct {
     float accel_bias_x_g;
     float accel_bias_y_g;
@@ -117,29 +117,26 @@ typedef struct {
     float gyro_bias_pitch_dps;
     float gyro_bias_yaw_dps;
 
-} IMU_Bias_t;
+} ICM20602_Bias_t;
 
-class IMU {
+class ICM20602 {
 public:
-    IMU_RawData_t raw_data;
-    IMU_Data_t    data;
-    IMU_Bias_t    bias;
-    IMU_Config_t  config;
+    ICM20602_RawData_t raw_data;
+    ICM20602_Data_t    data;
+    ICM20602_Bias_t    bias;
+    ICM20602_Config_t  config;
 
-    /// @brief Constructs an IMU object without initializing the sensor or SPI bus.
-    /// @note Takes no arguments and returns no value. Call begin() before
-    ///       reading data and calibrate() before using the calibration bias.
-    IMU();
+    ICM20602();
 
     /// @brief Initializes SPI, resets the sensor, checks its identity, and writes its configuration.
     /// @param cs_pin ESP32 GPIO connected to the sensor's active-low SPI chip-select pin.
     /// @param cfg Sample-rate divider, gyro/accel full-scale ranges, and DLPF settings.
-    ///            Uses IMU_Config_t defaults when omitted.
+    ///            Uses ICM20602_Config_t defaults when omitted.
     /// @return true if WHO_AM_I matches WHO_AM_I_VALUE and configuration writes
     ///         have been issued; false if the identity check fails.
     /// @note Updates config and the conversion scale factors. Register writes
     ///       are not verified by readback, and data-ready interrupts are not enabled.
-    bool begin(uint8_t cs_pin, const IMU_Config_t &cfg = IMU_Config_t());
+    bool begin(uint8_t cs_pin, const ICM20602_Config_t &cfg = ICM20602_Config_t());
 
     /// @brief Reads one 14-byte accel/temperature/gyro register snapshot and scales it.
     /// @return None. Updates raw_data and data in place.
@@ -184,14 +181,14 @@ private:
     /// @param value Unsigned 8-bit value to write.
     /// @return None. The write is not verified by readback.
     /// @pre The SPI bus and chip-select GPIO must already be initialized.
-    void imu_write_reg(uint8_t reg, uint8_t value);
+    void icm20602_write_reg(uint8_t reg, uint8_t value);
 
     /// @brief Reads one sensor register using the initialization SPI settings.
     /// @param reg Register address; bit 7 is set to select a read operation.
     /// @return The unsigned 8-bit value received from the register.
     /// @pre The SPI bus and chip-select GPIO must already be initialized.
     /// @note The returned value does not include a separate transfer-error status.
-    uint8_t imu_read_reg(uint8_t reg);
+    uint8_t icm20602_read_reg(uint8_t reg);
 
     /// @brief Reads consecutive sensor registers in one transaction at the data SPI clock.
     /// @param reg Starting register address; bit 7 is set for the read operation.
@@ -213,4 +210,4 @@ private:
     void enableDataReadyInterrupt();
 };
 
-#endif // IMU_ICM20602_H
+#endif // ICM20602_H

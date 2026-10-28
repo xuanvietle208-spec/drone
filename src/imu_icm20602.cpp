@@ -4,13 +4,13 @@
 #include "imu_icm20602.h"
 #include <math.h>
 
-SPISettings imu_spi_init_settings(IMU_SPI_INIT_HZ, MSBFIRST, SPI_MODE0);
-SPISettings imu_spi_data_settings(IMU_SPI_DATA_HZ, MSBFIRST, SPI_MODE0);
+SPISettings icm20602_spi_init_settings(ICM20602_SPI_INIT_HZ, MSBFIRST, SPI_MODE0);
+SPISettings icm20602_spi_data_settings(ICM20602_SPI_DATA_HZ, MSBFIRST, SPI_MODE0);
 
-IMU::IMU() {}
+ICM20602::ICM20602() {}
 
-// Implementation of IMU::begin
-bool IMU::begin(uint8_t cs_pin, const IMU_Config_t &cfg) {
+// Implementation of ICM20602::begin
+bool ICM20602::begin(uint8_t cs_pin, const ICM20602_Config_t &cfg) {
   this->config  = cfg;
   this->_cs_pin = cs_pin;
 
@@ -19,24 +19,24 @@ bool IMU::begin(uint8_t cs_pin, const IMU_Config_t &cfg) {
 
   SPI.begin();
 
-  imu_write_reg(REG_PWR_MGMT_1, 0x80);
+  icm20602_write_reg(REG_PWR_MGMT_1, 0x80);
   delay(100);
 
-  imu_write_reg(REG_PWR_MGMT_1, 0x01); // Turn off sleep mode & set clock source
+  icm20602_write_reg(REG_PWR_MGMT_1, 0x01); // Turn off sleep mode & set clock source
   delay(10); 
 
-  imu_write_reg(REG_I2C_IF, 0x40);  // Turn off I2C interface
+  icm20602_write_reg(REG_I2C_IF, 0x40);  // Turn off I2C interface
 
-  uint8_t id = imu_read_reg(REG_WHO_AM_I);
+  uint8_t id = icm20602_read_reg(REG_WHO_AM_I);
   if(id != WHO_AM_I_VALUE) {
-    return false; // IMU Connection failed
+    return false; // ICM20602 Connection failed
   }
 
-  imu_write_reg(REG_SMPLRT_DIV, config.smplrt_div);         // Configure sample rate
-  imu_write_reg(REG_GYRO_CONFIG, config.gyro_fs << 3);      // Set gyroscope full scale range to ±2000°/s
-  imu_write_reg(REG_ACCEL_CONFIG, config.accel_fs << 3);    // Set accelerometer full scale range to ±16g
-  imu_write_reg(REG_CONFIG, config.gyro_dlpf);              // Set DLPF configuration for gyroscope
-  imu_write_reg(REG_ACCEL_CONFIG2, config.accel_dlpf);      // Set DLPF configuration for accelerometer
+  icm20602_write_reg(REG_SMPLRT_DIV, config.smplrt_div);         // Configure sample rate
+  icm20602_write_reg(REG_GYRO_CONFIG, config.gyro_fs << 3);      // Set gyroscope full scale range to ±2000°/s
+  icm20602_write_reg(REG_ACCEL_CONFIG, config.accel_fs << 3);    // Set accelerometer full scale range to ±16g
+  icm20602_write_reg(REG_CONFIG, config.gyro_dlpf);              // Set DLPF configuration for gyroscope
+  icm20602_write_reg(REG_ACCEL_CONFIG2, config.accel_dlpf);      // Set DLPF configuration for accelerometer
 
   switch (config.gyro_fs) {
     case GYRO_FS_250DPS:  gyro_lsb_per_dps = 131.0f; break;
@@ -52,14 +52,14 @@ bool IMU::begin(uint8_t cs_pin, const IMU_Config_t &cfg) {
     case ACCEL_FS_16G: accel_lsb_per_g = 2048.0f;  break;
   }
 
-  Serial.println("IMU initialization complete.");
+  Serial.println("ICM20602 initialization complete.");
 
   return true;
 }
 
 
-// Implementation of IMU::update
-void IMU::update() {
+// Implementation of ICM20602::update
+void ICM20602::update() {
   uint8_t buffer[14];
   burst_read(REG_ACCEL_XOUT_H, buffer, 14);
   raw_data.accel_x = (int16_t)((buffer[0] << 8) | buffer[1]); 
@@ -83,8 +83,8 @@ void IMU::update() {
   data.temp_c = ((float)raw_data.temp / 326.8f) + 25.0f;
 }
 
-// Implementation of IMU::caliberate
-CaliStatus IMU::calibrate(uint16_t samples, float max_tilt_deg, float max_gyro_delta_dps) {
+// Implementation of ICM20602::caliberate
+CaliStatus ICM20602::calibrate(uint16_t samples, float max_tilt_deg, float max_gyro_delta_dps) {
   float sum_gx = 0.0f, sum_gy = 0.0f, sum_gz = 0.0f;
   float sum_ax = 0.0f, sum_ay = 0.0f, sum_az = 0.0f;
   
@@ -156,18 +156,18 @@ CaliStatus IMU::calibrate(uint16_t samples, float max_tilt_deg, float max_gyro_d
   return CALI_OK;
 }
 
-void IMU::enableDataReadyInterrupt() {
-    imu_write_reg(REG_INT_ENABLE, 0x00);
-    imu_write_reg(REG_INT_PIN_CFG, 0x10);
-    imu_read_reg(REG_INT_STATUS);
-    imu_write_reg(REG_INT_ENABLE, 0x01);
+void ICM20602::enableDataReadyInterrupt() {
+    icm20602_write_reg(REG_INT_ENABLE, 0x00);
+    icm20602_write_reg(REG_INT_PIN_CFG, 0x10);
+    icm20602_read_reg(REG_INT_STATUS);
+    icm20602_write_reg(REG_INT_ENABLE, 0x01);
 }
 
-/*  Lower level functions for reading and writing to the IMU registers  */
+/*  Lower level functions for reading and writing to the ICM20602 registers  */
 
-// Implementation of IMU::imu_write_reg
-void IMU::imu_write_reg(uint8_t reg, uint8_t value) {
-  SPI.beginTransaction(imu_spi_init_settings);
+// Implementation of ICM20602::icm20602_write_reg
+void ICM20602::icm20602_write_reg(uint8_t reg, uint8_t value) {
+  SPI.beginTransaction(icm20602_spi_init_settings);
   digitalWrite(_cs_pin, LOW);
   SPI.transfer(reg & 0x7F); //clear bit 7 to write
   SPI.transfer(value);
@@ -175,9 +175,9 @@ void IMU::imu_write_reg(uint8_t reg, uint8_t value) {
   SPI.endTransaction();
 }
 
-// Implementation of IMU::imu_read_reg
-uint8_t IMU::imu_read_reg(uint8_t reg) {
-  SPI.beginTransaction(imu_spi_init_settings);
+// Implementation of ICM20602::icm20602_read_reg
+uint8_t ICM20602::icm20602_read_reg(uint8_t reg) {
+  SPI.beginTransaction(icm20602_spi_init_settings);
   digitalWrite(_cs_pin, LOW);
   SPI.transfer(reg | 0x80); ///set bit 7 to read
   uint8_t byteRead = SPI.transfer(0x00);
@@ -186,9 +186,9 @@ uint8_t IMU::imu_read_reg(uint8_t reg) {
   return byteRead;
 }
 
-// Implementation of IMU::burst_read
-void IMU::burst_read(uint8_t reg, uint8_t *buffer, uint8_t len){
-  SPI.beginTransaction(imu_spi_data_settings);
+// Implementation of ICM20602::burst_read
+void ICM20602::burst_read(uint8_t reg, uint8_t *buffer, uint8_t len){
+  SPI.beginTransaction(icm20602_spi_data_settings);
   digitalWrite(_cs_pin, LOW);
   
   SPI.transfer(reg | 0x80); // Set bit 7 to read
